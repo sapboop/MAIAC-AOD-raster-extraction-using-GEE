@@ -1,0 +1,140 @@
+# -------------------------------
+# Load required packages
+# -------------------------------
+library(raster)
+library(sf)
+library(ggplot2)
+library(cowplot)
+library(RColorBrewer)
+library(ggspatial)
+
+# -------------------------------
+# Define paths
+# -------------------------------
+roi_path <- "Your shapefile path"
+rasters_path <- "Your MAIAC AOD Raster Path"
+
+# -------------------------------
+# Load ROI
+# -------------------------------
+roi <- st_read(roi_path)
+
+# -------------------------------
+# Manually list the raster files in the order you want
+# -------------------------------
+# Manual list of raster files in the order you want to appear in the 4-panel plot
+# -------------------------------
+raster_files <- c(
+  "G:/AOD_Winter_2017.tif",
+  "G:/AOD_Winter_2018.tif",
+  "G:/AOD_Winter_2019.tif",
+  "G:/AOD_Winter_2020.tif"  # make sure you have Winter 2017
+)
+
+# Corresponding titles
+titles <- c("Winter 2017", "Winter 2018", "Winter 2019", "Winter 2020")
+
+
+# -------------------------------
+# Define AOD bins and colors
+# -------------------------------
+breaks <- c(-Inf, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, Inf)
+labels <- c("<0.2","0.2-0.3","0.3-0.4","0.4-0.5","0.5-0.6",
+            "0.6-0.7","0.7-0.8","0.8-0.9","0.9-1", ">1")
+#colors <- rev(brewer.pal(10, "Spectral"))  # or any palette you like
+colors <- c(
+  "#0000FF",  # <0.2 blue
+  "#00FFFF",  # 0.2-0.3 cyan
+  "#00FF00",  # 0.3-0.4 green
+  "#FFFF00",  # 0.4-0.5 yellow
+  "#FFA500",  # 0.5-0.6 orange
+  "#800080",  # 0.6-0.7 purple
+  "#FF00FF",  # 0.7-0.8 magenta
+  "#4B0082",  # 0.8-0.9 indigo/dark purple
+  "#8B0000",  # 0.9-1 dark red
+  "#FF0000"   # >1 red
+)
+
+# -------------------------------
+# Function to convert raster to binned data.frame
+# -------------------------------
+raster_to_df_binned <- function(r, breaks, labels){
+  df <- as.data.frame(r, xy=TRUE)
+  colnames(df) <- c("x","y","value")
+  df$bin <- cut(df$value, breaks=breaks, labels=labels, include.lowest=TRUE)
+  return(df)
+}
+
+# -------------------------------
+# Function to plot raster clipped to ROI with binned legend
+# -------------------------------
+# -------------------------------
+# Function to plot raster clipped to ROI with binned legend
+# -------------------------------
+# -------------------------------
+# Function to plot raster clipped to ROI with binned legend
+# -------------------------------
+plot_raster_binned <- function(raster_file, roi, title, breaks, labels, colors){
+  r <- raster(raster_file)
+  
+  # Convert ROI to the same CRS as raster
+  roi_proj <- st_transform(roi, crs(r))
+  
+  # Crop & mask raster to ROI
+  r_crop <- crop(r, roi_proj)       # crop to ROI extent
+  r_mask <- mask(r_crop, roi_proj)  # mask pixels outside ROI
+  
+  # Convert to binned data frame
+  df <- raster_to_df_binned(r_mask, breaks, labels)
+  
+  # Plot
+  ggplot() +
+    geom_raster(data=df, aes(x=x, y=y, fill=bin), na.rm=FALSE) +
+    geom_sf(data=roi_proj, fill=NA, color="black", size=0.5) +
+    scale_fill_manual(
+      values=colors, 
+      drop=FALSE,
+      na.value="white"   # NA pixels appear white
+    ) +
+    coord_sf(xlim=st_bbox(roi_proj)[c("xmin","xmax")],
+             ylim=st_bbox(roi_proj)[c("ymin","ymax")],
+             expand=FALSE) +
+    
+    annotation_north_arrow(
+      location = "tr",            # top right corner
+      which_north = "true",       # use true north
+      pad_x = unit(0.3, "cm"),    # horizontal padding from plot edge
+      pad_y = unit(0.3, "cm"),    # vertical padding from plot edge
+      style = north_arrow_fancy_orienteering()  # arrow style
+    ) +
+  
+    labs(title=title, fill="AOD Levels") +
+    theme_minimal(base_family = "Times New Roman") +
+    theme(
+      axis.text=element_blank(),
+      axis.title=element_blank(),
+      axis.ticks=element_blank(),
+      legend.title=element_text(size=16, family="Times New Roman"),
+      legend.text=element_text(size=14, family="Times New Roman"),
+      plot.title=element_text(size=18, family="Times New Roman", face="bold")
+    )
+}
+
+
+# -------------------------------
+# Create plots
+# -------------------------------
+plots <- list()
+for(i in 1:4){
+  plots[[i]] <- plot_raster_binned(raster_files[i], roi, titles[i], breaks, labels, colors)
+}
+
+# Arrange 4 plots in 2x2 grid
+combined <- plot_grid(plots[[1]], plots[[2]], plots[[3]], plots[[4]],
+                      ncol=2, nrow=2)
+
+# Save high-resolution JPEG
+out_file <- "G:/2Winter.jpg"
+ggsave(out_file, plot=combined, width=12, height=12, units="in", dpi=900)
+
+message("✅ Saved seasonal AOD figure with binned legend.")
