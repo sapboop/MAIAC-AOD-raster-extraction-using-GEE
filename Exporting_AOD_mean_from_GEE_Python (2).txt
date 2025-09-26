@@ -1,0 +1,102 @@
+import ee
+
+# -------------------------------
+# Authenticate & Initialize
+import ee
+
+# Replace with your own GCP project ID
+PROJECT_ID = "Your_Project_ID" #Input your Google Cloud Project ID
+
+
+
+print("✅ Earth Engine initialized with project:", PROJECT_ID)
+
+
+try:
+    ee.Initialize(project=PROJECT_ID)
+    print("✅ Earth Engine initialized successfully.")
+except Exception as e:
+    print("⚠️ Authentication required. Opening browser...")
+    ee.Authenticate()
+    ee.Initialize(project=PROJECT_ID)
+    print("✅ Earth Engine authenticated and initialized.")
+
+# -------------------------------
+# Define ROI from your asset
+# -------------------------------
+ROI2 = ee.FeatureCollection("projects/ee-bhujelsapana19/assets/StudyArea4")
+
+# -------------------------------
+# Lenient QA Masking Function for MAIAC AOD
+# -------------------------------
+def mask_aod(image):
+    qa = image.select('AOD_QA')
+
+    # Bits 0–2: Cloud mask → keep clear (== 1)
+    cloud_mask = qa.bitwiseAnd(7).eq(1)
+
+    # Bits 8–11: QA for AOD → 0 = best quality
+    qa_aod = qa.rightShift(8).bitwiseAnd(15).eq(0)
+
+    # Bits 5–7: Adjacency mask → 0 = normal condition
+    adjacency = qa.rightShift(5).bitwiseAnd(7).eq(0)
+
+    # Keep pixels that satisfy ANY of these conditions
+    mask = cloud_mask.Or(qa_aod).Or(adjacency)
+
+    return image.updateMask(mask)
+
+# -------------------------------
+# Function to compute seasonal mean AOD
+# -------------------------------
+def seasonal_aod(start, end, season_name, year):
+    collection = (
+        ee.ImageCollection("MODIS/061/MCD19A2_GRANULES")
+        .filterDate(start, end)
+        .select(['Optical_Depth_055', 'AOD_QA'])
+        .map(mask_aod)
+    )
+
+    mean_img = collection.mean()
+    scaled = mean_img.select('Optical_Depth_055').multiply(0.001)
+    clamped = scaled.clamp(0, 2).clip(ROI2)
+
+    # Export task
+    task = ee.batch.Export.image.toDrive(
+        image=clamped,
+        description=f"AOD_{season_name}_{year}",
+        folder="SeasonalAOD",
+        fileNamePrefix=f"AOD_{season_name}_{year}",
+        scale=1000,
+        region=ROI2.geometry(),
+        crs="EPSG:4326",
+        maxPixels=1e13,
+        fileFormat="GeoTIFF",
+        formatOptions={"cloudOptimized": True},
+    )
+    task.start()
+    print(f"🚀 Exporting: AOD_{season_name}_{year}")
+
+# -------------------------------
+# Loop over years & seasons
+# -------------------------------
+years = [2017, 2018, 2019, 2020]
+
+for year in years:
+    # Premonsoon (March–May)
+    seasonal_aod(f"{year}-03-01", f"{year}-05-31", "Premonsoon", year)
+
+    # Monsoon (June–September)
+    seasonal_aod(f"{year}-06-01", f"{year}-09-30", "Monsoon", year)
+
+    # Postmonsoon (October–November)
+    seasonal_aod(f"{year}-10-01", f"{year}-11-30", "Postmonsoon", year)
+
+    # Winter (Dec–Feb → crosses into next year)
+    next_year = year + 1
+    # Handle leap years
+    end_feb = f"{next_year}-02-29" if (next_year % 4 == 0 and (next_year % 100 != 0 or next_year % 400 == 0)) else f"{next_year}-02-28"
+    seasonal_aod(f"{year}-12-01", end_feb, "Winter", year)
+
+print("✅ All export tasks started") #Check your GEE task manager for the progress of the export
+ 
